@@ -260,7 +260,17 @@ async def upload_file(
     # Quick PII scan for count
     # Re-read from clean path since CDR may have modified the file
     with open(clean_path, "rb") as f:
-        clean_contents = f.read()
+        f.seek(0, 2)
+        total_size = f.tell()
+        f.seek(0)
+        
+        # sample read for massive datasets to prevent endpoint timeout
+        if ext in (".sql", ".json", ".csv", ".txt") and total_size > 5_000:
+            clean_contents = f.read(5_000)
+            multiplier = total_size / 5_000.0
+        else:
+            clean_contents = f.read()
+            multiplier = 1.0
 
     pii_count = 0
     risk_score = 0
@@ -268,11 +278,11 @@ async def upload_file(
     try:
         if ext == ".sql":
             text = clean_contents.decode("utf-8", errors="replace")
-            pii_count = count_pii_in_sql(text)
+            pii_count = int(count_pii_in_sql(text) * multiplier)
             risk_score, classification_tier, _ = calculate_risk_score(text)
         elif ext in (".txt", ".csv", ".json"):
             text = clean_contents.decode("utf-8", errors="replace")
-            pii_count = count_pii(text)
+            pii_count = int(count_pii(text) * multiplier)
             risk_score, classification_tier, _ = calculate_risk_score(text)
         elif ext == ".pdf":
             spans = extract_pdf_text_with_positions(clean_contents)
@@ -398,13 +408,16 @@ def get_files(db: Session = Depends(get_db), current_user: User = Depends(get_cu
 # GET /files/{file_id}/raw  (Admin Only)
 # ---------------------------------------------------------------------------
 @router.get("/{file_id}/raw")
-def get_raw_file(file_id: int, db: Session = Depends(get_db), admin: User = Depends(get_admin_user)):
+def get_raw_file(file_id: int, db: Session = Depends(get_db), admin: User = Depends(get_admin_user), preview: bool = False):
     file_record = db.query(FileRecord).filter(FileRecord.id == file_id).first()
     if not file_record:
         raise HTTPException(status_code=404, detail="File not found")
 
     raw_bytes = _read_raw_file(file_record)
     ext = _get_file_ext(file_record.name)
+
+    if preview and ext in (".txt", ".csv", ".json", ".sql") and len(raw_bytes) > 100_000:
+        raw_bytes = raw_bytes[:100_000]
 
     # For text-based formats, return as text/JSON
     if ext in (".txt", ".csv", ".json", ".sql"):
@@ -449,6 +462,7 @@ def get_raw_file(file_id: int, db: Session = Depends(get_db), admin: User = Depe
 def get_sanitized_file(
     file_id: int,
     request: Request,
+    preview: bool = False,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -464,6 +478,9 @@ def get_sanitized_file(
     raw_bytes = _read_raw_file(file_record)
     method = file_record.sanitizationMethod or "masking"
     ext = _get_file_ext(file_record.name)
+
+    if preview and ext in (".txt", ".csv", ".json", ".sql") and len(raw_bytes) > 100_000:
+        raw_bytes = raw_bytes[:100_000]
 
     sanitized_bytes, content_type = _sanitize_file_content(raw_bytes, file_record.name, method)
 

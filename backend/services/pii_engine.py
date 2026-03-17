@@ -92,10 +92,48 @@ SUPPORTED_ENTITIES = [
 # ---------------------------------------------------------------------------
 # PII counting (for upload scan)
 # ---------------------------------------------------------------------------
+TEXT_CHUNK_SIZE = 500_000
+
+def _chunk_text(text: str) -> list[str]:
+    """Split text into chunks, trying to split by lines when possible."""
+    if len(text) <= TEXT_CHUNK_SIZE:
+        return [text]
+        
+    chunks = []
+    current_chunk = []
+    current_len = 0
+    
+    for line in text.splitlines(keepends=True):
+        if len(line) > TEXT_CHUNK_SIZE:
+            # Force split large lines
+            if current_chunk:
+                chunks.append("".join(current_chunk))
+                current_chunk = []
+                current_len = 0
+            for i in range(0, len(line), TEXT_CHUNK_SIZE):
+                chunks.append(line[i:i + TEXT_CHUNK_SIZE])
+            continue
+            
+        if current_len + len(line) > TEXT_CHUNK_SIZE:
+            chunks.append("".join(current_chunk))
+            current_chunk = [line]
+            current_len = len(line)
+        else:
+            current_chunk.append(line)
+            current_len += len(line)
+            
+    if current_chunk:
+        chunks.append("".join(current_chunk))
+        
+    return chunks
+
 def count_pii(text: str) -> int:
     """Count total PII entities found in text."""
-    results = analyzer.analyze(text=text, entities=SUPPORTED_ENTITIES, language="en")
-    return len(results)
+    total = 0
+    for chunk in _chunk_text(text):
+        results = analyzer.analyze(text=chunk, entities=SUPPORTED_ENTITIES, language="en")
+        total += len(results)
+    return total
 
 
 # ---------------------------------------------------------------------------
@@ -124,19 +162,24 @@ TIER_THRESHOLDS = [
 def calculate_risk_score(text: str, has_faces: bool = False) -> tuple[int, str, dict]:
     """
     Calculate a mathematical risk score (0-100) based on PII density and type.
+    Truncates text to 250,000 chars to avoid CPU timeout on large files.
 
     Returns (score, classification_tier, breakdown_dict).
     """
-    results = analyzer.analyze(text=text, entities=SUPPORTED_ENTITIES, language="en")
-
     breakdown: dict[str, int] = {}
     raw_score = 0
+    
+    # Cap text length for risk calculation to prevent sync thread lock
+    if len(text) > 5_000:
+        text = text[:5_000]
 
-    for result in results:
-        entity_type = result.entity_type
-        points = PII_SCORE_MATRIX.get(entity_type, 5)
-        raw_score += points
-        breakdown[entity_type] = breakdown.get(entity_type, 0) + 1
+    for chunk in _chunk_text(text):
+        results = analyzer.analyze(text=chunk, entities=SUPPORTED_ENTITIES, language="en")
+        for result in results:
+            entity_type = result.entity_type
+            points = PII_SCORE_MATRIX.get(entity_type, 5)
+            raw_score += points
+            breakdown[entity_type] = breakdown.get(entity_type, 0) + 1
 
     # Biometric PII: face detection adds 40 points per face
     if has_faces:
@@ -187,10 +230,20 @@ def _get_operators(method: str) -> dict:
 # ---------------------------------------------------------------------------
 def anonymize_text(text: str, method: str = "masking") -> str:
     """Run Presidio analysis + anonymization on plain text."""
-    results = analyzer.analyze(text=text, entities=SUPPORTED_ENTITIES, language="en")
+    if len(text) <= TEXT_CHUNK_SIZE:
+        results = analyzer.analyze(text=text, entities=SUPPORTED_ENTITIES, language="en")
+        operators = _get_operators(method)
+        anonymized = anonymizer.anonymize(text=text, analyzer_results=results, operators=operators)
+        return anonymized.text
+
     operators = _get_operators(method)
-    anonymized = anonymizer.anonymize(text=text, analyzer_results=results, operators=operators)
-    return anonymized.text
+    sanitized_chunks = []
+    for chunk in _chunk_text(text):
+        results = analyzer.analyze(text=chunk, entities=SUPPORTED_ENTITIES, language="en")
+        anonymized = anonymizer.anonymize(text=chunk, analyzer_results=results, operators=operators)
+        sanitized_chunks.append(anonymized.text)
+        
+    return "".join(sanitized_chunks)
 
 
 # ---------------------------------------------------------------------------

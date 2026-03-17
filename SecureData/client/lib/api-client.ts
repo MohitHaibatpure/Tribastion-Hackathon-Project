@@ -5,7 +5,7 @@ const API_BASE_URL = "/api";
 // Create axios instance
 const apiClient: AxiosInstance = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 30000,
+  timeout: 60000, // 60s timeout for heavier processes like file upload and NLP scans
   headers: {
     "Content-Type": "application/json",
   },

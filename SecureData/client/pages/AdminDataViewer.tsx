@@ -51,8 +51,8 @@ export default function AdminDataViewer() {
       setLoading(true);
       try {
         const [raw, sanitized] = await Promise.all([
-          filesAPI.getRawFile(selectedFileId),
-          filesAPI.getSanitizedFile(selectedFileId),
+          filesAPI.getRawFile(selectedFileId, true),
+          filesAPI.getSanitizedFile(selectedFileId, true),
         ]);
         setRawData(raw);
         setSanitizedData(sanitized);
@@ -67,9 +67,21 @@ export default function AdminDataViewer() {
   // Convert data to display string
   const toDisplayString = (data: any): string => {
     if (!data) return "";
-    if (typeof data === "string") return data;
-    if (data.content) return data.content;
-    return JSON.stringify(data, null, 2);
+    let str = "";
+    if (typeof data === "string") {
+      str = data;
+    } else if (data.content) {
+      str = data.content;
+    } else {
+      str = JSON.stringify(data, null, 2);
+    }
+    
+    // Prevent UI freeze by truncating very large payloads
+    const lines = str.split("\n");
+    if (lines.length > 1000) {
+      return lines.slice(0, 1000).join("\n") + "\n... (truncated for preview)";
+    }
+    return str;
   };
 
   const rawText = toDisplayString(rawData);
@@ -262,7 +274,7 @@ export default function AdminDataViewer() {
                         </tr>
                       </thead>
                       <tbody>
-                        {rawText.split("\n").filter((l: string) => l.trim()).map((line: string, i: number) => (
+                        {rawText.split("\n").filter((l: string) => l.trim()).slice(0, 100).map((line: string, i: number) => (
                           <motion.tr
                             initial={{ opacity: 0, x: -10 }}
                             animate={{ opacity: 1, x: 0 }}

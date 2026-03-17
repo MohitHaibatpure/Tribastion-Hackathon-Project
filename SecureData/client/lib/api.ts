@@ -55,13 +55,13 @@ export const filesAPI = {
     return response.data;
   },
 
-  getRawFile: async (fileId: number) => {
-    const response = await apiClient.get(`/files/${fileId}/raw`);
+  getRawFile: async (fileId: number, preview: boolean = false) => {
+    const response = await apiClient.get(`/files/${fileId}/raw${preview ? '?preview=true' : ''}`);
     return response.data;
   },
 
-  getSanitizedFile: async (fileId: number) => {
-    const response = await apiClient.get(`/files/${fileId}/sanitized`);
+  getSanitizedFile: async (fileId: number, preview: boolean = false) => {
+    const response = await apiClient.get(`/files/${fileId}/sanitized${preview ? '?preview=true' : ''}`);
     return response.data;
   },
 
